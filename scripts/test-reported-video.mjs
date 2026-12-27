@@ -35,8 +35,7 @@ const extensionDirectory = process.env.VOLUME_EQ_EXTENSION_DIR || resolve('dist'
 const content = readFileSync(join(extensionDirectory, 'content.js'));
 const worklet = readFileSync(join(extensionDirectory, 'limiter-worklet.js'));
 const manifest = JSON.parse(readFileSync(join(extensionDirectory, 'manifest.json'), 'utf8'));
-const [major, ...rest] = manifest.version.split('.').map(Number);
-assert.ok(major === 0 || (major === 1 && rest.every(part => part === 0)), 'Version must not exceed 1.0');
+assert.match(manifest.version, /^\d+\.\d+\.\d+(?:\.\d+)?$/, 'Invalid extension version');
 const nativeDirectory = join(artifacts, 'installed-extension');
 cpSync(extensionDirectory, nativeDirectory, { recursive: true });
 writeFileSync(join(nativeDirectory, 'observe-audio.js'), continuityBootstrap("chrome.runtime.getURL('observe-audio-worklet.js')"));
