@@ -123,7 +123,16 @@ try {
   assert.ok(media, 'Keep the same native media through detach and reattach');
   await media.evaluate(element => { element.setAttribute('data-volume-eq-primary', ''); element.volume = 1; element.muted = false; element.playbackRate = 1; });
   await media.evaluate(element => { if (element.paused) return element.play(); });
-  for (let i = 0; i < 150 && !contextId; i++) { contextId = await findExtensionContext(); if (!contextId) await delay(200); }
+  const closeLogin = page.locator('.bili-mini-mask .bili-mini-close-icon');
+  for (let i = 0; i < 150 && !contextId; i++) {
+    if (!lifecycle && await closeLogin.isVisible().catch(() => false)) {
+      await closeLogin.click();
+      await closeLogin.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+      await media.evaluate(element => { if (element.paused) return element.play(); }).catch(() => {});
+    }
+    contextId = await findExtensionContext();
+    if (!contextId) await delay(200);
+  }
   assert.ok(contextId, 'The actual installed extension must attach to the page media');
   evaluate = async expression => {
     const result = await cdp.send('Runtime.evaluate', { expression, contextId, returnByValue: true, awaitPromise: true });
