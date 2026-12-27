@@ -37,8 +37,8 @@ jobs:
           $manifest = Get-Content -Raw public/manifest.json | ConvertFrom-Json
           $lock = Get-Content -Raw package-lock.json | ConvertFrom-Json -AsHashtable
           $version = $package.version
-          if ($version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$' -or [version]$version -gt [version]'1.0.0.0') {
-            throw "Invalid extension version or version exceeds 1.0: $version"
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {
+            throw "Invalid extension version: $version"
           }
           if ($manifest.version -ne $version -or $lock.version -ne $version -or $lock.packages[''].version -ne $version) {
             throw 'Package, lockfile and manifest versions must agree'
@@ -133,6 +133,10 @@ jobs:
       - name: Native source readiness and pause failure E2E
         timeout-minutes: 3
         run: node scripts/test-playback-startup.mjs
+
+      - name: Native autoplay policy E2E
+        timeout-minutes: 2
+        run: node scripts/test-autoplay.mjs
 
       - name: Controlled media and panel integration
         timeout-minutes: 7

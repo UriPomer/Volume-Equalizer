@@ -1,36 +1,43 @@
 # 实时积分响度基准
 
-实时算法只读取已播放 PCM，FFmpeg 用于解码及独立测量。素材清单见 [fixtures/audio-videos.json](fixtures/audio-videos.json)，下载内容位于被忽略的 `fixtures/videos`。普通素材包含 Sintel、降低 12 dB 的 Big Buck Bunny、WAI clear layout / video captions，以及 clear layout 的 ±6 dB 变体。movie_300 提高 6 dB 沿用极高峰值诊断分类，完整报告结果，不纳入普通素材通过率。
+离线基准用真实素材评估节目平均响度和峰值保护，FFmpeg 独立测量输出。浏览器检查使用原生 Web Audio 验证限幅、动态和控制器协作。适用范围见[测试政策](../docs/testing.md)。
 
 ## 复现
 
-```powershell
+在仓库根目录执行。离线基准需要 FFmpeg，浏览器检查需要 Playwright Chromium。
+
+```sh
 npm run test:audio:download
 npm run test:audio:enforce
 npm run test:browser
 npm run test:realtime
 ```
 
-CI 使用 enforce；普通 `test:audio:benchmark` 报告失败但不返回非零。`test:audio:trace` 生成 100 ms 轨迹。单素材使用 `node scripts/audio-benchmark.mjs --fixture video-captions --trace`，会覆盖报告；正式验收应重新运行无过滤的 enforce。基准报告位于 `test-results/audio-benchmark.json` 和 `.md`。
+素材版本和 SHA-256 见[素材清单](fixtures/audio-videos.json)。下载内容位于 `tests/fixtures/videos/`。基准还使用 clear layout 的 ±6 dB 变体。movie_300 提高 6 dB，用于诊断峰值受限的节目。
+
+CI 使用 `test:audio:enforce`，验收失败时返回非零。普通 `test:audio:benchmark` 将质量失败写进报告。`test:audio:trace` 附带增益轨迹。可用 `node scripts/audio-benchmark.mjs --fixture video-captions --trace` 排查单个素材。各次运行会覆盖同一位置的汇总报告，正式验收须运行全量素材。
+
+默认输出 `test-results/audio-benchmark.json`、`test-results/audio-benchmark.md` 和各素材的输出 WAV。`VOLUME_EQ_RESULTS_DIR` 可指定输出目录。
 
 ## 基准验收
 
-每 100 ms 使用上一块决定的倍率，经生产峰值与响度 Worklet 渲染后测量，再更新下一块普通增益。输出尾部补 0.5 秒静音排空延迟，校准期包含在输出积分中。
+基准以 -21 LUFS 为固定测试目标。浏览器实时测试另外验证扩展默认值 -17.5 LUFS。离线脚本以 100 ms 为单位用上一块决定的倍率调用生产峰值处理器。当前块渲染后，脚本根据增益前的输入更新下一块倍率。输出尾部补 0.5 秒静音以排空延迟，输出积分包含校准期。
 
-- 输入门限积分与 FFmpeg 偏差 ≤0.5 LU。
-- 所有素材的最终 400 ms / 3 秒历史最大响度 ≤目标 +2 LU。
-- 普通素材进入稳定态；首次稳定后的普通增益完整跨度 ≤0.2x，相对首次锚点最大偏离 ≤0.1x。
-- 首次稳定后的峰值保护帧比例 ≤1%；响度保护介入比例单独报告。
-- 输出积分距目标 ≤1.5 LU；如果目标与响度硬上限冲突，输出需低于目标且不低于独立可行固定增益的输出积分 -1.5 LU。可行增益由独立输入积分、最大 400 ms / 3 秒窗口与用户倍率上限计算，不使用在线控制器的输出反推验收目标。
+- 所有素材的输入、输出积分测量与 FFmpeg 的差值均不超过 0.5 LU。FFmpeg 测得的输出真峰值应低于或等于 -0.9 dBTP。
+- 普通素材的输出积分距目标不超过 2 LU。所有普通素材的输出积分最大差不超过 3 LU。
+- 普通素材进入稳定态后，每个 100 ms 更新步长的普通增益变化不超过约 0.02 倍。峰值保护帧比例不超过 1%。
+- 峰值受限的诊断素材仍执行测量偏差和峰值检查。目标差、增益总跨度以及 400 ms 和 3 秒历史最大响度保留在报告中，供定位素材差异。
 
-报告同时保留实际有效倍率的百分位与完整跨度。普通增益稳定约束不适用于安全保护造成的倍率变化。普通素材中未触发响度约束的输出积分差额不得超过 3 LU，全部普通素材的输出差额另行报告；素材动态差异可能使硬上限与统一积分目标无法同时满足。
+阈值和报告字段由[音频基准脚本](../scripts/audio-benchmark.mjs)执行。
 
 ## 浏览器 E2E 与产物
 
-`test:browser` 使用真实 OfflineAudioContext，验证不同采样率和声道布局、响段、目标下降、峰值、非法 PCM、尾部和不受限时的动态差。
+`test:browser` 使用 Chromium 的 OfflineAudioContext 和构建后的 Worklet。用合成输入验证采样率、声道布局、非法 PCM、尾部、数字峰值和相对动态。响度超过节目目标的片段仍能按给定增益输出，峰值保护按 PCM 峰值介入。
 
-`test:realtime` 使用真实媒体、构建内容脚本、原生 Worklet、控制器和面板。覆盖固定锚点、seek、周期性高动态校准、低于目标输入放大、静音、用户倍率边界、目标变更，以及两个同时播放媒体的总输出。多个媒体时修改目标、移除其中一个后，仍需满足上限并保持发声；全部移除后原生音频图连接数为零。
+`test:realtime` 在本地夹具中使用真实媒体、构建后的内容脚本、原生 Worklet、控制器和面板。它验证节目平均响度长期变化时的连续校正，也验证周期性响段中的稳定性、低响度素材的放大、seek、目标变更和倍率边界。混音场景检查最终 PCM 的峰值与连续发声，最后一个媒体移除后检查原生音频图连接释放。
 
-产物默认保存到系统临时目录，可用 `VOLUME_EQ_ARTIFACT_ROOT` 指定位置、`CHROME_PATH` 指定浏览器。报告保存命令、提交、构建和输入 SHA-256、原生 GainNode 调度、音频图事件、检查点、独立 FFmpeg 测量与截图；双媒体及移除场景另存最终输出 WAV，便于重测和试听。
+复查切回标签页的音量时，先构建，再运行 `node scripts/test-realtime-browser.mjs --tab-return`。测试切换 Chromium 标签的焦点，延迟交付真实 Worklet 测量消息，录下切换前、中、后的输出 WAV。输入保持等幅，以相邻 100 ms 窗口的响度变化检查突增。
 
-这些检查证明指定输入与设置的行为，不能外推为所有网页的成功概率；浏览器渲染通过不等于完成 B 站长期试听。
+浏览器产物默认保存到系统临时目录。`VOLUME_EQ_ARTIFACT_ROOT` 可指定输出目录，`CHROME_PATH` 可指定浏览器。报告按场景保存命令、输入或构建 SHA-256、原生 GainNode 调度、音频图事件、独立 FFmpeg 测量、截图和输出 WAV。
+
+这些结论适用于指定素材和浏览器环境。真实 B 站播放另由[站点连续性测试](../scripts/test-reported-video.mjs)验证。

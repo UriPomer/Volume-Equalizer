@@ -1,4 +1,4 @@
-import { installGlobalResumeHandlers, isAudioContextSupported } from './audio-context';
+import { canAttachMedia, installGlobalResumeHandlers, isAudioContextSupported } from './audio-context';
 import { DEFAULT_SETTINGS, Settings, TARGET_SELECTOR } from './config';
 import { MediaVolumeController } from './controller';
 import { errorFailure, warnFailure } from './logger';
@@ -33,7 +33,6 @@ const controllers = new Map<HTMLMediaElement, MediaVolumeController>();
 const detachedAt = new WeakMap<HTMLMediaElement, number>();
 let cleanupTimer: number | null = null;
 
-installGlobalResumeHandlers();
 loadSettings().catch((error) => {
   errorFailure('settings-load', '设置加载失败，使用默认设置', error);
   return { ...DEFAULT_SETTINGS };
@@ -49,6 +48,13 @@ function start(): void {
     scanForMedia(attachController);
     cleanupControllers();
   };
+  const attachFromPlayback = (event: Event) => {
+    const media = event.target;
+    if (media instanceof HTMLMediaElement && media.isConnected) attachController(media);
+  };
+  installGlobalResumeHandlers(scan);
+  document.addEventListener('play', attachFromPlayback, { capture: true });
+  document.addEventListener('volumechange', attachFromPlayback, { capture: true });
   scan();
   observeMutations(scan);
   observePagePolicy(scan);
@@ -59,12 +65,12 @@ const attachRetries = new WeakMap<HTMLMediaElement, number>();
 
 function attachController(media: HTMLMediaElement): void {
   if (controllers.has(media)) return;
-  if (!settings.enabled) {
-    ensureSettingsPanel();
-    updatePanelVisibility(1);
-    return;
-  }
   try {
+    if (!settings.enabled || !canAttachMedia(isPlayingAudibly(media))) {
+      ensureSettingsPanel();
+      updatePanelVisibility(1);
+      return;
+    }
     const controller = new MediaVolumeController(
       media,
       settings,

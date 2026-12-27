@@ -7,6 +7,7 @@ import { warnFailure } from './logger';
 const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
 
 let audioCtx: AudioContext | null = null;
+let onContextRunning: (() => void) | undefined;
 const mediaSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
 const releasedSources = new WeakMap<HTMLMediaElement, () => void>();
 const workletModules = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -28,9 +29,30 @@ export function loadAudioWorklets(context: BaseAudioContext): Promise<void> {
  */
 export function ensureAudioContext(): AudioContext {
   if (!audioCtx) {
-    audioCtx = new AudioContextClass();
+    const context = new AudioContextClass();
+    audioCtx = context;
+    context.onstatechange = () => {
+      if (context.state === 'running') onContextRunning?.();
+    };
   }
   return audioCtx;
+}
+
+export function canAttachMedia(audible: boolean): boolean {
+  if (!audioCtx && audible) {
+    const context = ensureAudioContext();
+    if (navigator.userActivation?.hasBeenActive) resumeAudioContext(context);
+  }
+  // A media source redirects native playback permanently. Leave the element
+  // alone until the browser has actually allowed the audio graph to run.
+  return audioCtx?.state === 'running';
+}
+
+export function resumeAudioContext(context: AudioContext): void {
+  if (context.state !== 'suspended') return;
+  context.resume().catch(error => {
+    warnFailure('audio-context-resume', 'AudioContext resume failed', error);
+  });
 }
 
 export function ensureMediaSource(media: HTMLMediaElement): MediaElementAudioSourceNode {
@@ -56,9 +78,7 @@ export function releaseMediaSource(media: HTMLMediaElement): void {
   };
   const play = () => {
     source.connect(source.context.destination);
-    (source.context as AudioContext).resume().catch(error => {
-      warnFailure('released-media-resume', 'Original audio resume failed', error);
-    });
+    resumeAudioContext(source.context as AudioContext);
   };
   const cleanup = () => {
     media.removeEventListener('play', play);
@@ -106,25 +126,20 @@ export function createMediaMeter(context: BaseAudioContext): AudioWorkletNode {
  * 安装全局 AudioContext resume 处理器
  * 在用户交互时自动恢复 AudioContext
  */
-export function installGlobalResumeHandlers(): void {
-  const resume = () => {
-    try {
-      if (audioCtx && audioCtx.state === 'suspended') {
-        audioCtx.resume().catch((err) => {
-          warnFailure('audio-context-resume', 'AudioContext resume failed', err);
-        });
-      }
-    } catch (err) {
-      warnFailure('audio-context-resume-handler', 'AudioContext resume handler failed', err);
-    }
+export function installGlobalResumeHandlers(scan: () => void): void {
+  onContextRunning = scan;
+  const resumeAfterGesture = () => {
+    if (audioCtx && navigator.userActivation?.hasBeenActive) resumeAudioContext(audioCtx);
   };
 
   (['pointerdown', 'keydown', 'click', 'touchstart'] as const).forEach((evt) => {
-    document.addEventListener(evt, resume, { capture: true, passive: true });
+    document.addEventListener(evt, resumeAfterGesture, { capture: true, passive: true });
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') resume();
+    if (document.visibilityState === 'visible' && audioCtx && audioCtx.currentTime > 0) {
+      resumeAudioContext(audioCtx);
+    }
   });
 }
 

@@ -4,14 +4,14 @@ import { chromium } from 'playwright';
 
 // Use the same pinned browser as native extension E2E. Playwright owns the
 // process, isolated profile and transport; commands still have a deadline.
-export async function openBrowser(artifacts) {
+export async function openBrowser(artifacts, { autoplayPolicy = 'no-user-gesture-required', trace = true } = {}) {
   let browser, context, session;
   async function close() {
     const active = browser;
     if (!active) return;
     browser = null;
     try {
-      await context?.tracing.stop({ path: join(artifacts, 'trace.zip') });
+      if (trace) await context?.tracing.stop({ path: join(artifacts, 'trace.zip') });
     } finally {
       await active.close();
     }
@@ -37,13 +37,13 @@ export async function openBrowser(artifacts) {
       // MediaSessionService can reject an overlapping focus request and issue
       // RequestPause. OS focus arbitration is outside this DSP fixture; keep
       // decoding, playback and the WebAudio graph native, including pause errors.
-      args: ['--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling',
+      args: [`--autoplay-policy=${autoplayPolicy}`, '--disable-background-timer-throttling',
         '--disable-features=MediaSessionService'] });
     context = await browser.newContext();
-    await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    if (trace) await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
     const page = await context.newPage();
     session = await context.newCDPSession(page);
-    return { send, evaluate, close, on: (method, listener) => session.on(method, listener) };
+    return { page, send, evaluate, close, on: (method, listener) => session.on(method, listener) };
   } catch (error) {
     writeFileSync(join(artifacts, 'browser-error.log'), String(error.stack || error));
     try { await close(); }

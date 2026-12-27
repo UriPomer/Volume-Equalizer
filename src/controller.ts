@@ -1,4 +1,4 @@
-import { createMediaMeter, ensureAudioContext, ensureMediaSource, releaseMediaSource } from './audio-context';
+import { createMediaMeter, ensureAudioContext, ensureMediaSource, releaseMediaSource, resumeAudioContext } from './audio-context';
 import { getAudioOutput, SharedAudioOutput } from './audio-output';
 import { INITIAL_GAIN, Settings } from './config';
 import { AgcUpdateResult, RealtimeAgc } from './gain-control';
@@ -28,6 +28,7 @@ export class MediaVolumeController {
   private readonly releaseOutput: () => void;
   private agc = new RealtimeAgc();
   private meterEpoch = 0;
+  private lastGainTime = 0;
   private rafId = 0;
   private gainState: AgcUpdateResult = { nextGain: 1, phase: 'collecting', referenceLufs: NaN, limited: false };
   private destroyed = false;
@@ -42,9 +43,7 @@ export class MediaVolumeController {
   private readonly onPlay = () => {
     this.refreshMediaIdentity();
     this.onActivate();
-    this.context.resume().catch((error) => {
-      warnFailure('media-play-resume', 'AudioContext play resume failed', error);
-    });
+    resumeAudioContext(this.context);
   };
 
   private readonly onLoadedMetadata = () => { this.refreshMediaIdentity(); };
@@ -236,7 +235,11 @@ export class MediaVolumeController {
     this.rafId = requestAnimationFrame(this.tick);
   }
 
-  private updateGain(deltaSec: number): void {
+  private updateGain(meterDuration: number): void {
+    const time = this.context.currentTime;
+    // Queued messages can arrive faster than playback. Bound each gain step
+    // by elapsed render time so a backlog cannot spend its gain budget at once.
+    const deltaSec = Math.min(meterDuration, time - this.lastGainTime);
     this.gainState = this.agc.update({
       currentGain: this.gain.gain.value,
       minGain: this.settings.minGain,
@@ -247,7 +250,7 @@ export class MediaVolumeController {
       momentaryLufs: this.originalMeter.getMomentaryLoudness(),
       gainChangePerSec: this.settings.gainChangePerSec
     });
-    this.setGain(this.gainState.nextGain);
+    if (deltaSec > 0) this.setGain(this.gainState.nextGain, time);
   }
 
   private emitMeter(): void {
@@ -273,12 +276,12 @@ export class MediaVolumeController {
     });
   }
 
-  private setGain(value: number): void {
+  private setGain(value: number, time = this.context.currentTime): void {
     const gain = !this.processor || !this.output.isReady() ? 1
       : clamp(value, this.settings.minGain, this.settings.maxGain);
-    const time = this.context.currentTime;
     this.gain.gain.cancelScheduledValues(time);
     this.gain.gain.setValueAtTime(gain, time);
+    this.lastGainTime = time;
   }
 
   private resetMeters(resetAgc = true): void {

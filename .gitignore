@@ -17,9 +17,6 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# 自动生成的文档
-docs/
-
 # 临时文件
 *.log
 *.tmp

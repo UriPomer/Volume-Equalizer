@@ -1,0 +1,30 @@
+# 项目文档配置：记录各类事实的负责位置，供 check_docs.py 核对。
+# 路径相对项目根目录，可带 #锚点；空字符串表示项目尚无该文档。
+# 负责位置按文档规范的“项目意图”与职责表映射，改动时同步链接与导航。
+version = 1
+
+[docs]
+# 已确认项目意图的负责位置（必填）；可指向已有需求文件并带锚点，如 "docs/requirements.md#产品目标"。
+intent = "docs/intent.md"
+# 测试政策的负责位置；尚无则留空。
+testing = "docs/testing.md"
+# 额外的导航文件（如已有文档站首页）；仅核对存在。
+index = "README.md"
+# 生成、第三方或冻结材料，check_docs 不扫描这些路径；不能用来隐藏活跃内容。
+exclude = []
+
+[notes]
+# 在 DSH 六类（feature、bug-fix、simplification、architecture、process、testing）之外，
+# 经用户确认新增的 Agent Note 类别。
+extra_categories = []
+
+[roles]
+# doc_tree.py 的职责注释补充，格式：glob = "职责"，例如：
+# "docs/api/**" = "接口参考"
+".gitignore" = "仓库跟踪与生成物排除"
+"docs/architecture.md" = "架构与运行机制"
+"docs/user/index.md" = "使用说明与当前产品行为"
+"docs/user/usage.md" = "使用与设置说明"
+"docs/intent.md" = "项目意图与验收"
+"docs/development.md" = "构建、打包与发布"
+"tests/AUDIO_BENCHMARK.md" = "音频基准、原生 DSP 与验收产物"

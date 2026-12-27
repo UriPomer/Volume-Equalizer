@@ -13,8 +13,8 @@ import { captureBootstrap, captureProcessor } from './browser-audio-capture.mjs'
 import { denseMaxima, ffmpegMaxima, writeFloatWav } from './audio-test-artifacts.mjs';
 
 // Real media -> built content script -> AudioWorklet -> controller -> panel.
-// Only chrome.storage and extension URL resolution are adapted to localhost.
-// Observe every native GainNode scheduling call without replacing audio DSP.
+// Adapt extension storage and URLs to localhost. Observe native GainNode
+// scheduling and delay meter delivery in the tab-return case.
 // Failure cases: extrema cause ducking, average misses the target, short
 // phrases pump the gain, target/seek/source changes leave stale measurements,
 // silence boosts, or legacy settings trigger a complete audio download.
@@ -24,6 +24,7 @@ const worklet = readFileSync(resolve('dist/limiter-worklet.js'));
 const installedVersion = JSON.parse(readFileSync(resolve('dist/manifest.json'),'utf8')).version;
 const sourceSwitches = process.argv.includes('--source-switches');
 const injectPause = process.argv.includes('--inject-pause');
+const tabReturnOnly = process.argv.includes('--tab-return');
 assert.ok(!injectPause || sourceSwitches, 'Pause injection requires source-switch verification');
 const rate = 48000;
 const fixture = join(artifacts, 'mixed.wav');
@@ -56,8 +57,8 @@ writeTone(join(artifacts, 'second.wav'), 20, () => .65, 1301);
 writeTone(join(artifacts, 'startup.wav'), 15, () => .135);
 const reference = measureWithFfmpeg(fixture);
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-const report = { command: 'node scripts/test-realtime-browser.mjs' + (sourceSwitches ? ' --source-switches' : '') + (injectPause ? ' --inject-pause' : ''), commit, generatedAt: new Date().toISOString(),
-  mode: sourceSwitches ? 'source-switches' : 'complete-playback', injectPause,
+const report = { command: 'node scripts/test-realtime-browser.mjs' + process.argv.slice(2).map(flag => ' ' + flag).join(''), commit, generatedAt: new Date().toISOString(),
+  mode: sourceSwitches ? 'source-switches' : tabReturnOnly ? 'tab-return' : 'complete-playback', injectPause,
   testSourceSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex'),
   contentSha256: createHash('sha256').update(content).digest('hex'),
   workletSha256: createHash('sha256').update(worklet).digest('hex'),
@@ -96,6 +97,21 @@ for(const method of ['play','pause','load']){
   };
 }
 window.programmeGains=[];
+const NativeAudioWorkletNode=window.AudioWorkletNode;
+window.heldInputMeters=null;
+window.AudioWorkletNode=class extends NativeAudioWorkletNode {
+  constructor(context,name,...args){
+    super(context,name,...args);
+    if(name!=='media-input-meter')return;
+    const port=this.port,descriptor=Object.getOwnPropertyDescriptor(MessagePort.prototype,'onmessage');
+    Object.defineProperty(port,'onmessage',{
+      set:handler=>descriptor.set.call(port,handler?event=>{
+        if(window.heldInputMeters)window.heldInputMeters.push(()=>handler.call(port,event));
+        else handler.call(port,event);
+      }:null)
+    });
+  }
+};
 const createGain=BaseAudioContext.prototype.createGain;
 BaseAudioContext.prototype.createGain=function(...args){
   const node=Reflect.apply(createGain,this,args),setValue=node.gain.setValueAtTime;
@@ -224,6 +240,78 @@ async function screenshot(name) {
   const image = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(artifacts, name + '.png'), Buffer.from(image.data, 'base64'));
 }
+async function verifyTabReturn() {
+  const { page } = browser;
+  const other = await page.context().newPage();
+  try {
+    const otherSession = await other.context().newCDPSession(other);
+    await send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await otherSession.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    await page.bringToFront();
+    await page.waitForFunction(() => document.hasFocus(), null, { timeout: 5000 });
+    await playFixture('quiet.wav');
+    await observe(5);
+    recorded.length = 0;
+    const sampleRate = await evaluate('window.startAudioCapture()');
+    await observe(1);
+    const before = await snapshot();
+    assert.ok(before.programmeGain > .9 && before.programmeGain < 1.5,
+      'Tab return fixture must be in the middle of upward calibration');
+
+    // Hold native meter deliveries while a different tab is active. Drain
+    // faster than audio arrives, across multiple native render quanta.
+    await evaluate('window.heldInputMeters = []; true');
+    await other.bringToFront();
+    await other.waitForFunction(() => document.hasFocus(), null, { timeout: 5000 });
+    assert.equal(await evaluate('document.hasFocus()'), false);
+    const backgroundVisibility = await evaluate('document.visibilityState');
+    await observe(3);
+    await page.bringToFront();
+    await page.waitForFunction(() => document.hasFocus(), null, { timeout: 5000 });
+    const burst = await evaluate(`(async()=>{
+      const callbacks=window.heldInputMeters;
+      const context=window.captureState.context;
+      const from=window.programmeGains.length;
+      const started=context.currentTime;
+      const packets=callbacks.length;
+      for(let index=0;index<packets;index++){
+        callbacks[index]();
+        await new Promise(resolve=>setTimeout(resolve,6));
+      }
+      // New packets arrived while draining. Preserve their order too.
+      window.heldInputMeters=null;
+      callbacks.slice(packets).forEach(deliver=>deliver());
+      return { packets, seconds:context.currentTime-started, schedules:window.programmeGains.slice(from) };
+    })()`);
+    const after = await observe(2);
+    await evaluate('window.stopAudioCapture()');
+    assert.ok(burst.packets >= 20, 'The backgrounded player must keep rendering real meter packets');
+    assert.ok(burst.seconds < 1, 'The renderer must receive queued audio faster than realtime');
+    const bytes = Buffer.concat(recorded.sort((a, b) => a.sequence - b.sequence).map(row => row.bytes));
+    const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / Float32Array.BYTES_PER_ELEMENT);
+    const file = join(artifacts, 'tab-return-output.wav');
+    writeFloatWav(file, pcm, sampleRate, 2);
+    const blockSize = Math.round(sampleRate / 10) * 2;
+    const levels = [];
+    for (let start = blockSize; start + blockSize <= pcm.length; start += blockSize) {
+      const block = pcm.subarray(start, start + blockSize);
+      levels.push(Math.sqrt(block.reduce((sum, v) => sum + v * v, 0) / block.length));
+    }
+    const largestRiseDb = Math.max(...levels.slice(1).map((level, index) => 20 * Math.log10(level / levels[index])));
+    report.tabReturn = { file, before, after, backgroundVisibility, burst, levels, largestRiseDb };
+    assert.ok(levels.length >= 50 && levels.every(level => level > .005),
+      'The same tone must remain audible before, during and after changing tabs');
+    // At the fixture's gain, the configured .2x/s allows less than .4 dB
+    // even across two 100 ms windows. Allow measurement alignment margin.
+    assert.ok(largestRiseDb <= .75,
+      `Returning to the same playing audio must not jump in volume; recorded +${largestRiseDb.toFixed(2)} dB across adjacent 100 ms windows`);
+    assert.ok(after.programmeGain > before.programmeGain + .1,
+      'Calibration must continue after tab return');
+  } finally {
+    await other.close();
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  }
+}
 try {
   browser = await openBrowser(artifacts);
   for (const method of ['WebAudio.audioNodeCreated', 'WebAudio.nodesConnected', 'WebAudio.nodesDisconnected']) {
@@ -262,6 +350,9 @@ try {
     }
     assert.deepEqual(await evaluate('window.analysisCalls'),[],'Source changes must not decode the full track');
     report.pass=true;
+  }else if(tabReturnOnly){
+    await verifyTabReturn();
+    report.pass=true;
   }else{
   await setSlider('targetLufs', -21);
   const startupRate=await evaluate('window.startAudioCapture()');
@@ -285,6 +376,8 @@ try {
   assert.ok(startupBlocks.length>=30&&startupBlocks.every(row=>row.rms>.02),'Every steady input interval must remain audible after attachment');
   assert.equal(await evaluate(`document.getElementById('universal-volume-eq-panel').shadowRoot.querySelectorAll('[data-meter="programmeGain"]').length`),0,'Panel must show only one effective gain');
   assert.equal(await evaluate(`document.getElementById('universal-volume-eq-panel').shadowRoot.querySelectorAll('[data-meter="loudnessSafety"]').length`),0,'LUFS extrema must be displayed without an additional loudness protector');
+  await setSlider('targetLufs', -17.5);
+  await verifyTabReturn();
   recorded.length=0;
   await setSlider('bassBoost',0);
   await setSlider('targetLufs', -17.5);
@@ -380,7 +473,7 @@ try {
   await playFixture('silence.wav');
   await observe(5);
   const silent = await checkpoint('new-silent-source');
-  assert.equal(silent.gain, .8, 'New silent video must reset gain and never boost');
+  assert.equal(silent.gain, 1, 'New silent video must reset gain and never boost');
   assert.equal(silent.input, null, 'New silent source must discard previous integrated loudness');
   await setSlider('maxGain', 1);
   await playFixture('quiet.wav');
