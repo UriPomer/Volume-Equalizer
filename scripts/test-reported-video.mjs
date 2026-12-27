@@ -121,7 +121,8 @@ try {
   await mediaLocator.waitFor({ timeout: 30000 });
   const media = await mediaLocator.elementHandle();
   assert.ok(media, 'Keep the same native media through detach and reattach');
-  await media.evaluate(element => element.setAttribute('data-volume-eq-primary', ''));
+  await media.evaluate(element => { element.setAttribute('data-volume-eq-primary', ''); element.volume = 1; element.muted = false; element.playbackRate = 1; });
+  await media.evaluate(element => { if (element.paused) return element.play(); });
   for (let i = 0; i < 150 && !contextId; i++) { contextId = await findExtensionContext(); if (!contextId) await delay(200); }
   assert.ok(contextId, 'The actual installed extension must attach to the page media');
   evaluate = async expression => {
@@ -137,8 +138,6 @@ try {
   assert.equal(report.extension.version, manifest.version, 'Native manifest version');
   report.defaultTarget = await page.locator('#universal-volume-eq-panel [data-value="targetLufs"]').textContent();
   if (!process.env.VOLUME_EQ_EXTENSION_DIR) assert.equal(report.defaultTarget, '-17.5 LUFS', 'Native default target');
-  await media.evaluate(element => { element.volume = 1; element.muted = false; element.playbackRate = 1; });
-  await media.evaluate(element => { if (element.paused) return element.play(); });
   await page.waitForFunction(() => document.getElementById('universal-volume-eq-panel')?.shadowRoot
     .querySelector('[data-meter="status"]')?.textContent === '实时', null, { timeout: 5000 });
   await page.screenshot({ path: join(artifacts, 'started.png') });
