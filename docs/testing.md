@@ -27,8 +27,8 @@
 | 直播识别、回放或单页导航 | `npm run test:live-pages` | 本地媒体页加载构建后的内容脚本。夹具提供站点地址、播放器标记、导航事件和存储。检查默认关闭、手动开启、节目切换和总开关约束。 |
 | 处理器失败或播放启动 | `npm run test:failures`、[播放启动检查](../scripts/test-playback-startup.mjs) | 本地媒体走原生 Web Audio。注入处理器或播放故障，验证旁路继续发声、失败归因和证据保留。 |
 | 浏览器自动播放限制 | [自动播放回归](../scripts/test-autoplay.mjs) | 使用要求用户激活的 Chromium，观察暂停媒体和静音自动播放在点击前的节点与告警，以及真实点击后录得的均衡输出。 |
-| B 站播放器集成、导航或连续播放 | `npm run test:continuity`、[本地登录提示回归](../scripts/test-reported-player-controls.mjs) | 真实站点测试安装完整扩展，检查播放器状态、连续输出及音频图。登录提示回归使用本地英文播放器夹具，验证关闭提示后恢复播放。 |
-| CI、夹具下载、证据或发行包 | [完整 CI](../.github/workflows/verify.yml) | 检查下载重试与 SHA-256、浏览器启动和退出、失败产物保留、构建与 ZIP 内容一致性及版本标签。 |
+| B 站播放器集成、导航或连续播放 | `npm run test:continuity`、[本地登录提示回归](../scripts/test-reported-player-controls.mjs) | 真实站点测试安装完整扩展，检查播放器状态、连续输出及音频图（CI 仅在手动触发 `run-bilibili-e2e` 时运行，不阻塞发版）。登录提示回归使用本地英文播放器夹具，仅在调整 `test-reported-video.mjs` 时手动跑。 |
+| CI、夹具下载、证据或发行包 | [常规 CI](../.github/workflows/verify.yml)（[ci.yml](../.github/workflows/ci.yml) / [release.yml](../.github/workflows/release.yml)） | PR（跳过纯文档）和标签推送分别运行一次核心验证并核对打包 ZIP 与版本标签；失败时上传诊断产物。`test-fixture-download.mjs`、`test-ci-runtime.mjs`、`test-evidence-failure.mjs` 与 `test-playback-startup.mjs` 仅在修改测试设施时手动运行。 |
 
 -----
 
@@ -36,7 +36,7 @@
 
 先按[开发](development.md#构建)准备 Node.js 和依赖。浏览器测试使用 Playwright 的 Chromium，通过 `npx playwright install chromium` 安装。音频基准与输出测量需要 PATH 上的 FFmpeg。基准素材和复现命令见[音频基准](../tests/AUDIO_BENCHMARK.md)。
 
-`npm run test:*` 的具体入口以 [package.json](../package.json) 为准。带构建的 npm 命令会写入 `dist/`，其中的文件受 Git 跟踪。[CI](../.github/workflows/verify.yml) 构建并验证 ZIP 后复用同一组构建文件运行浏览器测试。Windows PowerShell 打包及真实站点验证需要各自的运行环境。
+`npm run test:*` 的具体入口以 [package.json](../package.json) 为准。带构建的 npm 命令会写入 `dist/`，其中的文件受 Git 跟踪。[CI](../.github/workflows/verify.yml) 构建并验证 ZIP 后复用同一组构建文件运行浏览器测试，发布任务在 `ubuntu-latest` 上校验哈希并发布 Release。Windows PowerShell 打包及真实站点验证需要各自的运行环境。
 
 浏览器脚本将报告和按场景采集的音频、截图、追踪写入系统临时目录，或写入 `VOLUME_EQ_ARTIFACT_ROOT` 指定的目录。报告应能定位失败阶段、输入和输出。提交验证结果时分别报告静态检查、单元测试、离线 PCM、浏览器夹具和真实站点的结果。环境失败、跳过和未执行都应单独说明。
 

@@ -1,10 +1,18 @@
 name: Quality
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '.agents/**'
+      - '**.md'
+      - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      run-bilibili-e2e:
+        description: Run live Bilibili player E2E (manual smoke test)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,3 +24,5 @@ concurrency:
 jobs:
   verify:
     uses: ./.github/workflows/verify.yml
+    with:
+      run-bilibili-e2e: ${{ inputs.run-bilibili-e2e == true }}

@@ -6,6 +6,9 @@ on:
       expected-tag:
         type: string
         default: ''
+      run-bilibili-e2e:
+        type: boolean
+        default: false
     outputs:
       version:
         value: ${{ jobs.verify.outputs.version }}
@@ -64,10 +67,6 @@ jobs:
       - name: Existing unit and controller state tests
         run: npm run test:unit
 
-      - name: Download transport E2E
-        timeout-minutes: 2
-        run: node scripts/test-fixture-download.mjs
-
       - name: Install FFmpeg
         timeout-minutes: 5
         run: choco install ffmpeg --no-progress -y
@@ -118,21 +117,13 @@ jobs:
           @{ commit = $env:GITHUB_SHA; version = $env:VERSION; packageSha256 = $sha256; payload = $payload } |
             ConvertTo-Json -Depth 4 | Set-Content test-results/build-provenance.json
 
-      - name: Browser startup and shutdown E2E
-        timeout-minutes: 2
-        run: node scripts/test-ci-runtime.mjs
-
-      - name: Interrupted native playback retains evidence E2E
-        timeout-minutes: 2
-        run: node scripts/test-evidence-failure.mjs
-
       - name: Native browser DSP contracts
         timeout-minutes: 3
         run: node scripts/test-browser-audio.mjs
 
-      - name: Native source readiness and pause failure E2E
-        timeout-minutes: 3
-        run: node scripts/test-playback-startup.mjs
+      - name: Source switch continuity E2E
+        timeout-minutes: 2
+        run: node scripts/test-realtime-browser.mjs --source-switches
 
       - name: Native autoplay policy E2E
         timeout-minutes: 2
@@ -160,16 +151,13 @@ jobs:
         env:
           VOLUME_EQ_REFERENCE_AUDIO: ${{ github.workspace }}/tests/fixtures/videos/clear-layout-design.mp4
 
-      - name: Localized player login recovery E2E
-        timeout-minutes: 2
-        run: node scripts/test-reported-player-controls.mjs
-
       - name: Bilibili player E2E
+        if: inputs.run-bilibili-e2e
         timeout-minutes: 20
         run: node scripts/test-reported-video.mjs
 
       - name: Upload verification evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: audio-verification

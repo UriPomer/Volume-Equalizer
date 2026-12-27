@@ -19,7 +19,7 @@ jobs:
 
   publish:
     needs: verify
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
@@ -34,11 +34,15 @@ jobs:
         env:
           VERSION: ${{ needs.verify.outputs.version }}
           EXPECTED_SHA256: ${{ needs.verify.outputs.package-sha256 }}
-        shell: pwsh
+        shell: bash
         run: |
-          $zip = "package/bili-volume-eq-v$env:VERSION.zip"
-          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          if ($actual -ne $env:EXPECTED_SHA256) { throw 'Verified release package checksum mismatch' }
+          zip="package/bili-volume-eq-v${VERSION}.zip"
+          actual="$(sha256sum "$zip" | awk '{print tolower($1)}')"
+          expected="$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')"
+          if [ "$actual" != "$expected" ]; then
+            echo "Verified release package checksum mismatch: actual=$actual expected=$expected" >&2
+            exit 1
+          fi
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
